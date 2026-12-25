@@ -42,8 +42,9 @@ pub struct Summary {
     pub forks: u32,
     pub releases: u32,
     pub downloads: u32,
-    /// Stars and forks are lower bounds.
-    pub reach_capped: bool,
+    /// The count is a lower bound.
+    pub stars_capped: bool,
+    pub forks_capped: bool,
     pub starred_repos: Vec<(String, u32)>,
     pub downloaded_repos: Vec<(String, u32)>,
     pub merged_elsewhere: u32,
@@ -132,7 +133,8 @@ pub fn summarize(activity: &Activity, year: i32, today: NaiveDate) -> Summary {
         forks: reach.repos.iter().map(|r| r.forks).sum(),
         releases: reach.repos.iter().map(|r| r.releases).sum(),
         downloads: reach.repos.iter().map(|r| r.downloads).sum(),
-        reach_capped: reach.capped,
+        stars_capped: reach.stars_capped,
+        forks_capped: reach.forks_capped,
         starred_repos: top(reach.repos.iter().map(|r| (r.name.clone(), r.stars))),
         downloaded_repos: top(reach.repos.iter().map(|r| (r.name.clone(), r.downloads))),
         merged_elsewhere: reach.merged_elsewhere,

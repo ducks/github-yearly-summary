@@ -10,15 +10,14 @@ use serde_json::json;
 use crate::github::{Client, PageInfo};
 
 const BATCH: usize = 8;
-/// Per repository and connection: 10,000 stars is plenty before calling it "10,000+".
-const MAX_PAGES: usize = 100;
 
 #[derive(Default)]
 pub struct Reach {
     pub repos: Vec<RepoReach>,
     pub total_stars: u32,
-    /// Paging stopped early, so stars and forks are lower bounds.
-    pub capped: bool,
+    /// Paging stopped early, so the count is a lower bound.
+    pub stars_capped: bool,
+    pub forks_capped: bool,
     pub merged_elsewhere: u32,
     pub projects: Vec<Project>,
 }
@@ -48,6 +47,15 @@ enum Kind {
 }
 
 impl Kind {
+    /// Pages of 100 can only be read one after another, so a repository with six-figure
+    /// forks would take minutes. Stars get more room: they are the headline.
+    fn max_pages(self) -> usize {
+        match self {
+            Kind::Stars | Kind::Releases => 100,
+            Kind::Forks => 10,
+        }
+    }
+
     /// Newest first, aliased so every connection deserializes as a `Page`.
     fn selection(self, after: &Option<String>) -> String {
         let after = json!(after);
@@ -186,8 +194,12 @@ pub fn fetch(client: &Client, login: &str, year: i32) -> Result<Reach> {
                 reach.repos[job.repo].count(job.kind, item, login);
             }
             if wants_more(&page, year) {
-                if job.page >= MAX_PAGES {
-                    reach.capped = true;
+                if job.page >= job.kind.max_pages() {
+                    match job.kind {
+                        Kind::Stars => reach.stars_capped = true,
+                        Kind::Forks => reach.forks_capped = true,
+                        Kind::Releases => {}
+                    }
                     continue;
                 }
                 pending.push(Job {

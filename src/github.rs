@@ -291,6 +291,9 @@ impl Client {
         let reach = std::thread::scope(|scope| {
             let reach = scope.spawn(|| reach::fetch(self, &user.login, year));
             self.fetch_logs(&user.id, year, &mut repos)?;
+            if !reach.is_finished() {
+                eprintln!("Counting stars, forks and downloads...");
+            }
             reach
                 .join()
                 .map_err(|_| anyhow!("fetching stars and downloads panicked"))?
