@@ -62,6 +62,7 @@ Private work counts toward totals, hours and languages, but names show as
 - Stars, forks and downloads cover public, non-fork repositories you own. Your
   own stars are left out, and stars later removed are not visible. GitHub
   hides star dates on other people's repositories, so `-u` leaves new stars out.
+  Forks stop counting at 1,000 per repository and show a `+`.
 - Downloads are release files from releases published that year, minus checksums
   and signatures. GitHub only keeps a running total per file, so for a past year
   this includes downloads made since. crates.io, npm and so on are not counted.

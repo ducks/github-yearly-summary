@@ -100,11 +100,11 @@ add(D.pull_requests + D.issues + D.reviews, 'bright', () => `<h2>Beyond the comm
   [D.pull_requests, 'pull requests opened'], [D.merged_pull_requests, 'pull requests merged'], [D.issues, 'issues opened'], [D.reviews, 'pull requests reviewed'],
 ].map(([n, l]) => `<div><b>${num(n)}</b><span>${l}</span></div>`).join('')}</div>`);
 add(D.stars + D.forks + D.downloads, '', () => {
-  const more = D.reach_capped ? '+' : '', stars = D.starred_repos[0], downloads = D.downloaded_repos[0];
-  return `<h2>${D.stars ? `${num(D.stars)}${more} new ${D.stars === 1 ? 'star' : 'stars'}` : 'People put it to use'}</h2>
+  const stars = D.starred_repos[0], downloads = D.downloaded_repos[0];
+  return `<h2>${D.stars ? `${num(D.stars)}${D.stars_capped ? '+' : ''} new ${D.stars === 1 ? 'star' : 'stars'}` : 'People put it to use'}</h2>
     ${stars || downloads ? rows((stars ? D.starred_repos : D.downloaded_repos).map(([r, n]) => [short(r), n])) : ''}
     <div class="nums">${[
-      [num(D.downloads), 'release downloads', D.downloads], [num(D.forks) + more, 'new forks', D.forks], [num(D.total_stars), 'stars all time', D.total_stars],
+      [num(D.downloads), 'release downloads', D.downloads], [num(D.forks) + (D.forks_capped ? '+' : ''), 'new forks', D.forks], [num(D.total_stars), 'stars all time', D.total_stars],
     ].filter(n => n[2]).map(([n, l]) => `<div><b>${n}</b><span>${l}</span></div>`).join('')}</div>
     ${downloads ? `<p>${esc(short(downloads[0]))} was downloaded most, ${count(downloads[1], 'time')}. Counts files from the ${count(D.releases, 'release')} published in ${D.year}.</p>` : ''}`;
 });
@@ -142,7 +142,7 @@ const drawCard = canvas => {
     D.languages.length && [D.languages[0][0], 'top language'],
     D.repos.length && [short(D.repos[0][0]), 'top repository'],
     D.persona && [D.persona, 'commit hours'],
-    D.stars ? [num(D.stars) + (D.reach_capped ? '+' : ''), 'new stars'] : D.busiest && [day(D.busiest[0]), 'biggest day'],
+    D.stars ? [num(D.stars) + (D.stars_capped ? '+' : ''), 'new stars'] : D.busiest && [day(D.busiest[0]), 'biggest day'],
   ].filter(Boolean);
   facts.forEach(([value, label], i) => {
     const x = 80 + i % 2 * 480, y = 645 + Math.floor(i / 2) * 180;
