@@ -5,7 +5,7 @@ VERSION := $(shell \
 	today=$$(date +%Y%m%d); \
 	latest=$$(git tag -l "v$$today.*" | sort -V | tail -1); \
 	if [ -z "$$latest" ]; then echo "$$today.0.0"; \
-	else echo "$$today.0.$$(( $${latest\#\#*.} + 1 ))"; fi)
+	else echo "$$today.0.$$(( $$(echo "$$latest" | sed 's/.*\.//') + 1 ))"; fi)
 
 build:
 	cargo build --release
@@ -27,6 +27,7 @@ install-hooks:
 	@echo "Installed pre-commit hook -> make lint"
 
 release: lint
+	@test -n "$(VERSION)" || { echo "could not work out a version"; exit 1; }
 	git checkout -b release/v$(VERSION)
 	sed -i 's/^version = .*/version = "$(VERSION)"/' Cargo.toml
 	cargo check --quiet
