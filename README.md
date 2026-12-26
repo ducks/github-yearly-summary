@@ -22,7 +22,11 @@ Windows: download the `.exe` from the
 [latest release](https://github.com/ducks/github-yearly-summary/releases/latest)
 and run it in a terminal.
 
-From source: `cargo install --git https://github.com/ducks/github-yearly-summary`
+With Rust, on any platform:
+
+```bash
+cargo install github-yearly-summary
+```
 
 It writes `github-<you>-<year>.html` to the current directory and opens it.
 
@@ -80,3 +84,7 @@ make lint
 ```
 
 `make install-hooks` runs `make lint` (fmt, clippy, tests) before each commit.
+
+## License
+
+MIT

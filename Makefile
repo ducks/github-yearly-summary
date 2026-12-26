@@ -1,4 +1,4 @@
-.PHONY: build test fmt lint install-hooks release
+.PHONY: build test fmt lint install-hooks release publish
 
 # Date-based version, YYYYMMDD.0.N, where N increments for same-day releases
 VERSION := $(shell \
@@ -37,3 +37,8 @@ release: lint
 	git merge --no-ff --no-edit release/v$(VERSION)
 	git tag -a v$(VERSION) -m "Release v$(VERSION)"
 	git push origin main v$(VERSION)
+	$(MAKE) publish
+
+# Separate so a failed upload can be retried without cutting another release
+publish:
+	cargo publish --locked
