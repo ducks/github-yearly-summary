@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -26,6 +26,7 @@ pub struct Activity {
     pub reviews: u32,
     pub days: Vec<Day>,
     pub repos: Vec<Repo>,
+    pub contributed: Vec<Contributed>,
     pub reach: Reach,
 }
 
@@ -48,6 +49,13 @@ pub struct Repo {
     pub log: Vec<Commit>,
 }
 
+/// A repository with commits, pull requests, issues and reviews added up.
+pub struct Contributed {
+    pub name: String,
+    pub private: bool,
+    pub count: u32,
+}
+
 pub struct Commit {
     pub date: DateTime<FixedOffset>,
     /// None when withheld because the repository is private.
@@ -61,6 +69,9 @@ impl Activity {
             for commit in &mut repo.log {
                 commit.headline = None;
             }
+        }
+        for repo in self.contributed.iter_mut().filter(|r| r.private) {
+            repo.name = "a private repo".into();
         }
     }
 }
@@ -288,6 +299,7 @@ impl Client {
             .ok_or_else(|| anyhow!("no GitHub user named {login}"))?;
 
         let mut repos = self.fetch_repos(&user.login, year)?;
+        let contributed = self.fetch_contributed(&user.login, year, &repos)?;
         let reach = std::thread::scope(|scope| {
             let reach = scope.spawn(|| reach::fetch(self, &user.login, year));
             self.fetch_logs(&user.id, year, &mut repos)?;
@@ -315,6 +327,7 @@ impl Client {
                 .flat_map(|w| w.contribution_days)
                 .collect(),
             repos,
+            contributed,
             reach,
         })
     }
@@ -371,6 +384,68 @@ impl Client {
             }
         }
         Ok(repos.into_values().collect())
+    }
+
+    /// Adds pull requests, issues and reviews to the commit counts already fetched.
+    fn fetch_contributed(
+        &self,
+        login: &str,
+        year: i32,
+        repos: &[Repo],
+    ) -> Result<Vec<Contributed>> {
+        #[derive(Deserialize)]
+        struct Data {
+            user: User,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct User {
+            contributions_collection: HashMap<String, Vec<RepoCommits>>,
+        }
+        const FIELDS: &str = "(maxRepositories: 100) {
+            repository { id nameWithOwner isPrivate primaryLanguage { name } }
+            contributions { totalCount }
+          }";
+        let data: Data = self.query(
+            &format!(
+                "query($login: String!, $from: DateTime!, $to: DateTime!) {{
+                   user(login: $login) {{ contributionsCollection(from: $from, to: $to) {{
+                     pullRequestContributionsByRepository{FIELDS}
+                     issueContributionsByRepository{FIELDS}
+                     pullRequestReviewContributionsByRepository{FIELDS}
+                   }} }}
+                 }}"
+            ),
+            json!({
+                "login": login,
+                "from": format!("{year}-01-01T00:00:00Z"),
+                "to": format!("{year}-12-31T23:59:59Z"),
+            }),
+        )?;
+
+        let mut totals: HashMap<String, Contributed> = repos
+            .iter()
+            .map(|r| {
+                let total = Contributed {
+                    name: r.name.clone(),
+                    private: r.private,
+                    count: r.commits,
+                };
+                (r.id.clone(), total)
+            })
+            .collect();
+        for entry in data.user.contributions_collection.into_values().flatten() {
+            let node = entry.repository;
+            totals
+                .entry(node.id)
+                .or_insert(Contributed {
+                    name: node.name_with_owner,
+                    private: node.is_private,
+                    count: 0,
+                })
+                .count += entry.contributions.total;
+        }
+        Ok(totals.into_values().collect())
     }
 
     /// Commit search stops at 1000 results, so page through each repository's history.

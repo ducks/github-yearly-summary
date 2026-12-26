@@ -35,6 +35,9 @@ p{font-size:clamp(17px,2.2vw,22px);color:var(--soft);max-width:38em}
 .rows div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 16px;font-size:clamp(17px,2.4vw,24px);font-weight:700}
 .rows span{overflow-wrap:anywhere}
 .rows i{grid-column:1/-1;height:12px;background:var(--mark);border-radius:0 4px 4px 0}
+.rows.dense{gap:clamp(7px,1.3vh,14px)}
+.rows.dense div{font-size:clamp(16px,1.6vw,18px);line-height:1.3}
+.rows.dense i{height:8px}
 .nums{display:flex;flex-wrap:wrap;gap:24px clamp(28px,6vw,72px)}
 .nums b{display:block;font-size:clamp(44px,8vw,88px);line-height:1;font-weight:800;letter-spacing:-.03em}
 .nums span{color:var(--soft)}
@@ -81,7 +84,7 @@ const cols = (values, label, tip) => {
   return `<div class="cols">${values.map((n, i) =>
     `<div${i === top ? ' class="peak"' : ''} data-tip="${tip(i)}: ${num(n)}">${i === top ? `<b>${num(n)}</b>` : ''}<i style="height:${n / max * 84}%"></i><span>${label(i)}</span></div>`).join('')}</div>`;
 };
-const rows = list => `<div class="rows">${list.map(([name, n], i) =>
+const rows = (list, dense) => `<div class="rows${dense ? ' dense' : ''}">${list.map(([name, n], i) =>
   `<div${i ? '' : ' class="peak"'}><span>${esc(name)}</span><b>${num(n)}</b><i style="width:${n / list[0][1] * 100}%"></i></div>`).join('')}</div>`;
 
 const slides = [['', `<h1>${D.year}</h1><h2>${esc(D.login)}'s year on GitHub</h2>${heat()}<p>${D.through ? `So far, through ${day(D.through)}. ` : ''}${D.public_only ? 'Public activity only.' : ''}</p>`]];
@@ -94,7 +97,8 @@ add(D.streak, '', () => `<h1>${num(D.streak.length)}</h1><h2>${D.streak.length =
   <p>${D.streak.length > 1 ? `${day(D.streak.start)} to ${day(D.streak.end)}. ` : ''}Active on ${num(D.active_days)} of ${count(D.days.length, 'day')}.</p>${heat()}`);
 add(D.logged_commits, 'bright', () => `<h2>${esc(D.persona)}. Commits peak at ${hour(peak(D.hours))}.</h2>${cols(D.hours, i => i % 6 ? '' : hour(i), hour)}
   <p>${WEEKDAYS[peak(D.weekdays)]} is the busiest day of the week. Local time, from ${count(D.logged_commits, 'commit')} on default branches.</p>`);
-add(D.repos.length, 'pale', () => `<h2>${esc(short(D.repos[0][0]))} got the most attention</h2>${rows(D.repos.map(([r, n]) => [short(r), n]))}<p>Commits per repository.</p>`);
+add(D.contributed.length, 'pale', () => `<h2>${D.contributed.length > 1 ? `Top ${D.contributed.length} repositories` : 'One repository got it all'}</h2>${rows(D.contributed.map(([r, n]) => [short(r), n]), true)}
+  <p>Commits, pull requests, issues and reviews added up.</p>`);
 add(D.languages.length, '', () => `<h2>Mostly ${esc(D.languages[0][0])}</h2>${rows(D.languages)}<p>Commits, by each repository's main language.</p>`);
 add(D.pull_requests + D.issues + D.reviews, 'bright', () => `<h2>Beyond the commits</h2><div class="nums">${[
   [D.pull_requests, 'pull requests opened'], [D.merged_pull_requests, 'pull requests merged'], [D.issues, 'issues opened'], [D.reviews, 'pull requests reviewed'],
@@ -140,7 +144,7 @@ const drawCard = canvas => {
     D.streak && [count(D.streak.length, 'day'), 'longest streak'],
     [num(D.merged_pull_requests), 'pull requests merged'],
     D.languages.length && [D.languages[0][0], 'top language'],
-    D.repos.length && [short(D.repos[0][0]), 'top repository'],
+    D.contributed.length && [short(D.contributed[0][0]), 'top repository'],
     D.persona && [D.persona, 'commit hours'],
     D.stars ? [num(D.stars) + (D.stars_capped ? '+' : ''), 'new stars'] : D.busiest && [day(D.busiest[0]), 'biggest day'],
   ].filter(Boolean);

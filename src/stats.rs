@@ -7,6 +7,7 @@ use serde::Serialize;
 use crate::github::{Activity, Day};
 
 const TOP: usize = 5;
+const TOP_CONTRIBUTED: usize = 10;
 
 #[derive(Serialize)]
 pub struct Summary {
@@ -33,7 +34,8 @@ pub struct Summary {
     pub weekdays: [u32; 7],
     pub logged_commits: usize,
     pub merge_commits: usize,
-    pub repos: Vec<(String, u32)>,
+    /// By commits, pull requests, issues and reviews together.
+    pub contributed: Vec<(String, u32)>,
     pub languages: Vec<(String, u32)>,
     pub words: Vec<(String, u32)>,
     pub persona: Option<&'static str>,
@@ -124,9 +126,15 @@ pub fn summarize(activity: &Activity, year: i32, today: NaiveDate) -> Summary {
         weekdays,
         logged_commits: activity.repos.iter().map(|r| r.log.len()).sum(),
         merge_commits,
-        repos: top(activity.repos.iter().map(|r| (r.name.clone(), r.commits))),
-        languages: top(languages),
-        words: top(words),
+        contributed: top(
+            activity
+                .contributed
+                .iter()
+                .map(|r| (r.name.clone(), r.count)),
+            TOP_CONTRIBUTED,
+        ),
+        languages: top(languages, TOP),
+        words: top(words, TOP),
         persona: persona(&hours),
         stars: reach.repos.iter().map(|r| r.stars).sum(),
         total_stars: reach.total_stars,
@@ -135,11 +143,17 @@ pub fn summarize(activity: &Activity, year: i32, today: NaiveDate) -> Summary {
         downloads: reach.repos.iter().map(|r| r.downloads).sum(),
         stars_capped: reach.stars_capped,
         forks_capped: reach.forks_capped,
-        starred_repos: top(reach.repos.iter().map(|r| (r.name.clone(), r.stars))),
-        downloaded_repos: top(reach.repos.iter().map(|r| (r.name.clone(), r.downloads))),
+        starred_repos: top(reach.repos.iter().map(|r| (r.name.clone(), r.stars)), TOP),
+        downloaded_repos: top(
+            reach.repos.iter().map(|r| (r.name.clone(), r.downloads)),
+            TOP,
+        ),
         merged_elsewhere: reach.merged_elsewhere,
         project_count: reach.projects.len(),
-        projects: top(reach.projects.iter().map(|p| (p.name.clone(), p.merged))),
+        projects: top(
+            reach.projects.iter().map(|p| (p.name.clone(), p.merged)),
+            TOP,
+        ),
         biggest_project: reach
             .projects
             .iter()
@@ -152,10 +166,10 @@ fn days_in(year: i32) -> u32 {
     NaiveDate::from_ymd_opt(year, 12, 31).map_or(365, |d| d.ordinal())
 }
 
-fn top(counts: impl IntoIterator<Item = (String, u32)>) -> Vec<(String, u32)> {
+fn top(counts: impl IntoIterator<Item = (String, u32)>, limit: usize) -> Vec<(String, u32)> {
     let mut counts: Vec<_> = counts.into_iter().filter(|(_, n)| *n > 0).collect();
     counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    counts.truncate(TOP);
+    counts.truncate(limit);
     counts
 }
 
@@ -208,7 +222,7 @@ fn persona(hours: &[u32; 24]) -> Option<&'static str> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::github::{Commit, Repo};
+    use crate::github::{Commit, Contributed, Repo};
     use crate::reach::{Project, Reach, RepoReach};
 
     fn date(s: &str) -> NaiveDate {
@@ -273,6 +287,18 @@ pub mod tests {
                     "Nix",
                     &[("2026-01-04T12:00:00+00:00", "Codename falcon")],
                 ),
+            ],
+            contributed: vec![
+                Contributed {
+                    name: "octocat/open".into(),
+                    private: false,
+                    count: 5,
+                },
+                Contributed {
+                    name: "octocat/hush".into(),
+                    private: true,
+                    count: 8,
+                },
             ],
             reach: Reach {
                 repos: vec![
@@ -359,7 +385,7 @@ pub mod tests {
         assert!(!json.contains("hush") && !json.contains("codename"));
         assert_eq!(s.commits, 4);
         assert_eq!(s.logged_commits, 4);
-        assert!(s.repos.contains(&("a private repo".into(), 1)));
+        assert_eq!(s.contributed[0], ("a private repo".into(), 8));
     }
 
     #[test]
