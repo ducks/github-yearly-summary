@@ -42,3 +42,15 @@ release: lint
 # Separate so a failed upload can be retried without cutting another release
 publish:
 	cargo publish --locked
+
+.PHONY: archive-demo archive-test archive-preview
+
+archive-demo:
+	cargo test archive::tests::demo -- --ignored --exact
+	@echo "Open target/archive-demo/synthetic/index.html"
+
+archive-test:
+	cargo test archive::
+
+archive-preview: archive-demo
+	python3 -m http.server 8000 --bind 127.0.0.1 --directory target/archive-demo

@@ -9,7 +9,7 @@ use crate::github::{Activity, Day};
 const TOP: usize = 5;
 const TOP_CONTRIBUTED: usize = 10;
 
-#[derive(Serialize)]
+#[derive(Serialize, serde::Deserialize)]
 pub struct Summary {
     pub login: String,
     pub year: i32,
@@ -38,7 +38,7 @@ pub struct Summary {
     pub contributed: Vec<(String, u32)>,
     pub languages: Vec<(String, u32)>,
     pub words: Vec<(String, u32)>,
-    pub persona: Option<&'static str>,
+    pub persona: Option<String>,
     pub stars: u32,
     pub total_stars: u32,
     pub forks: u32,
@@ -56,7 +56,7 @@ pub struct Summary {
     pub biggest_project: Option<(String, u32)>,
 }
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Debug, PartialEq, Serialize, serde::Deserialize)]
 pub struct Streak {
     pub length: u32,
     pub start: NaiveDate,
@@ -135,7 +135,7 @@ pub fn summarize(activity: &Activity, year: i32, today: NaiveDate) -> Summary {
         ),
         languages: top(languages, TOP),
         words: top(words, TOP),
-        persona: persona(&hours),
+        persona: persona(&hours).map(String::from),
         stars: reach.repos.iter().map(|r| r.stars).sum(),
         total_stars: reach.total_stars,
         forks: reach.repos.iter().map(|r| r.forks).sum(),
@@ -173,10 +173,15 @@ fn top(counts: impl IntoIterator<Item = (String, u32)>, limit: usize) -> Vec<(St
     counts
 }
 
-fn longest_streak(days: &[Day]) -> Option<Streak> {
+pub fn longest_streak(days: &[Day]) -> Option<Streak> {
     let mut best: Option<Streak> = None;
     let mut run = 0;
+    let mut previous = None;
     for day in days {
+        if day.date.pred_opt() != previous {
+            run = 0;
+        }
+        previous = Some(day.date);
         run = if day.count > 0 { run + 1 } else { 0 };
         if run > best.as_ref().map_or(0, |b| b.length) {
             best = Some(Streak {
@@ -373,7 +378,7 @@ pub mod tests {
             (1, 1, 1, 1)
         );
         assert_eq!(s.weekdays, [0, 0, 0, 1, 2, 0, 1]);
-        assert_eq!(s.persona, Some("Night owl"));
+        assert_eq!(s.persona.as_deref(), Some("Night owl"));
     }
 
     #[test]

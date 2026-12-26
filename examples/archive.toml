@@ -1,0 +1,18 @@
+[archive]
+title = "My Years on GitHub"
+description = "Explore my projects and contributions, one year at a time."
+default_view = "grid"
+default_sort = "newest"
+
+[theme]
+style = "editorial"
+mode = "system"
+stylesheet = "personal.css"
+
+[[navigation]]
+label = "Home"
+url = "../"
+
+[[navigation]]
+label = "Projects"
+url = "../projects/"

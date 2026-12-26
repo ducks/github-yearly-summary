@@ -4,9 +4,10 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, FixedOffset, NaiveDate};
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::reach::{self, Reach};
 
@@ -143,6 +144,7 @@ struct RepoNode {
     id: String,
     name_with_owner: String,
     is_private: bool,
+    visibility: String,
     primary_language: Option<Language>,
 }
 
@@ -177,9 +179,20 @@ struct CommitAuthor {
     date: DateTime<FixedOffset>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Account {
+    pub login: String,
+    pub joined: NaiveDate,
+    pub public_only: bool,
+    pub context: String,
+    pub show_private: bool,
+}
+
 pub struct Client {
     agent: ureq::Agent,
     token: String,
+    #[cfg(test)]
+    mock: Option<fn(&str) -> Value>,
 }
 
 impl Client {
@@ -189,11 +202,20 @@ impl Client {
             .timeout_global(Some(Duration::from_secs(60)))
             .build()
             .into();
-        Self { agent, token }
+        Self {
+            agent,
+            token,
+            #[cfg(test)]
+            mock: None,
+        }
     }
 
     /// Returns the raw `{data, errors}` body, retrying GitHub's transient 5xx responses.
     fn post(&self, query: &str, variables: Value) -> Result<Value> {
+        #[cfg(test)]
+        if let Some(mock) = self.mock {
+            return Ok(mock(query));
+        }
         let body = json!({ "query": query, "variables": variables });
         let mut attempt = 0;
         loop {
@@ -216,8 +238,12 @@ impl Client {
                 sleep(Duration::from_secs(2 * attempt));
                 continue;
             }
-            let text = response.body_mut().read_to_string().unwrap_or_default();
-            bail!("GitHub returned {status}: {}", text.trim());
+            if matches!(status.as_u16(), 403 | 429) {
+                bail!(
+                    "GitHub access denied or rate limited. Check scopes, wait for the limit to reset and rerun with --update for archives."
+                );
+            }
+            bail!("GitHub returned {status}");
         }
     }
 
@@ -230,7 +256,11 @@ impl Client {
     }
 
     /// GitHub silently drops private contributions unless the token has `read:user`.
-    fn sees_private(&self) -> Result<bool> {
+    fn scopes(&self) -> Result<String> {
+        #[cfg(test)]
+        if self.mock.is_some() {
+            return Ok(String::new());
+        }
         let response = self
             .agent
             .get(RATE_LIMIT)
@@ -239,35 +269,84 @@ impl Client {
             .call()
             .context("checking token scopes")?;
         if !response.status().is_success() {
-            bail!("GitHub rejected the token: {}", response.status());
+            bail!(
+                "GitHub scope check failed ({}). Check token permissions or wait for a rate limit reset.",
+                response.status()
+            );
         }
         let scopes = response
             .headers()
             .get("x-oauth-scopes")
             .and_then(|v| v.to_str().ok())
             .unwrap_or_default();
-        Ok(has_user_scope(scopes))
+        Ok(scopes.to_owned())
     }
 
-    pub fn fetch(&self, user: Option<&str>, year: i32) -> Result<Activity> {
-        let login = match user {
-            Some(login) => login.to_string(),
-            None => {
-                let data: Value = self.query("{ viewer { login } }", json!({}))?;
-                data["viewer"]["login"]
-                    .as_str()
-                    .ok_or_else(|| anyhow!("GitHub did not say who this token belongs to"))?
-                    .to_string()
-            }
+    pub fn account(&self, user: Option<&str>, show_private: bool) -> Result<Account> {
+        #[derive(Deserialize)]
+        struct Profile {
+            id: String,
+            login: String,
+            #[serde(rename = "createdAt")]
+            joined: DateTime<FixedOffset>,
+        }
+        #[derive(Deserialize)]
+        struct Data {
+            viewer: Profile,
+            user: Option<Profile>,
+        }
+        let data: Data = match user {
+            Some(login) => self.query(
+                "query($login: String!) {
+                    viewer { id login createdAt }
+                    user(login: $login) { id login createdAt }
+                }",
+                json!({"login":login}),
+            )?,
+            None => self.query("{viewer{id login createdAt}}", json!({}))?,
         };
-
-        let public_only = !self.sees_private()?;
+        let profile = if user.is_some() {
+            data.user.as_ref().context("GitHub user not found")?
+        } else {
+            &data.viewer
+        };
+        let scopes = self.scopes()?;
+        let public_only = !has_user_scope(&scopes);
+        // Separate snapshots even when two credentials have identical coarse scopes.
+        let context = format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&(
+                "github-yearly-summary/v1",
+                &profile.id,
+                &data.viewer.id,
+                &scopes,
+                &self.token
+            ))?)
+        );
         if public_only {
             eprintln!(
                 "warning: token lacks the read:user scope, so only public activity is counted.\n\
                  To include private work: gh auth refresh -s read:user"
             );
         }
+        Ok(Account {
+            login: profile.login.clone(),
+            joined: profile.joined.date_naive(),
+            public_only,
+            context,
+            show_private,
+        })
+    }
+
+    pub fn fetch(
+        &self,
+        account: &Account,
+        year: i32,
+        mut reach: Reach,
+        strict: bool,
+    ) -> Result<Activity> {
+        let login = &account.login;
+        let public_only = account.public_only;
         let visibility = if public_only { " is:public" } else { "" };
 
         eprintln!("Fetching {year} for {login}...");
@@ -298,13 +377,14 @@ impl Client {
             .user
             .ok_or_else(|| anyhow!("no GitHub user named {login}"))?;
 
-        let mut repos = self.fetch_repos(&user.login, year)?;
-        let contributed = self.fetch_contributed(&user.login, year, &repos)?;
-        let reach = std::thread::scope(|scope| {
-            let reach = scope.spawn(|| reach::fetch(self, &user.login, year));
-            self.fetch_logs(&user.id, year, &mut repos)?;
+        eprintln!("{year}    fetching repositories");
+        let mut repos = self.fetch_repos(&user.login, year, strict)?;
+        let contributed = self.fetch_contributed(&user.login, year, &mut repos)?;
+        std::thread::scope(|scope| {
+            let reach = scope.spawn(|| reach::fetch_projects(self, &user.login, year, &mut reach));
+            self.fetch_logs(&user.id, year, &mut repos, strict)?;
             if !reach.is_finished() {
-                eprintln!("Counting stars, forks and downloads...");
+                eprintln!("Counting merged projects...");
             }
             reach
                 .join()
@@ -333,7 +413,7 @@ impl Client {
     }
 
     /// GitHub returns at most 100 repositories per range, so ask month by month and merge.
-    fn fetch_repos(&self, login: &str, year: i32) -> Result<Vec<Repo>> {
+    fn fetch_repos(&self, login: &str, year: i32, strict: bool) -> Result<Vec<Repo>> {
         let mut query = String::from("query($login: String!) { user(login: $login) {");
         for month in 1..=12 {
             let next = NaiveDate::from_ymd_opt(year, month, 1)
@@ -345,7 +425,7 @@ impl Client {
                     from: \"{year}-{month:02}-01T00:00:00Z\", to: \"{last}T23:59:59Z\") {{
                   totalRepositoriesWithContributedCommits
                   commitContributionsByRepository(maxRepositories: 100) {{
-                    repository {{ id nameWithOwner isPrivate primaryLanguage {{ name }} }}
+                    repository {{ id nameWithOwner isPrivate visibility primaryLanguage {{ name }} }}
                     contributions {{ totalCount }}
                   }}
                 }}"
@@ -359,19 +439,29 @@ impl Client {
         }
         let months: Months = self.query(&query, json!({ "login": login }))?;
 
+        if months.user.len() != 12 {
+            bail!("Incomplete monthly response");
+        }
         let mut repos: BTreeMap<String, Repo> = BTreeMap::new();
         for (month, data) in months.user {
             let returned = data.commit_contributions_by_repository.len();
             if returned < data.total_repositories_with_contributed_commits {
+                if strict {
+                    bail!(
+                        "Incomplete repository counts for {month}. Check permissions or GitHub’s 100 repositories per month limit."
+                    );
+                }
                 eprintln!(
                     "warning: {month}: GitHub returned {returned} of {} repositories",
                     data.total_repositories_with_contributed_commits
                 );
             }
             for entry in data.commit_contributions_by_repository {
-                let node = entry.repository;
+                let mut node = entry.repository;
+                node.is_private |= node.visibility != "PUBLIC";
                 repos
                     .entry(node.id.clone())
+                    .and_modify(|r| r.private |= node.is_private)
                     .or_insert_with(|| Repo {
                         id: node.id,
                         name: node.name_with_owner,
@@ -391,7 +481,7 @@ impl Client {
         &self,
         login: &str,
         year: i32,
-        repos: &[Repo],
+        repos: &mut [Repo],
     ) -> Result<Vec<Contributed>> {
         #[derive(Deserialize)]
         struct Data {
@@ -403,7 +493,7 @@ impl Client {
             contributions_collection: HashMap<String, Vec<RepoCommits>>,
         }
         const FIELDS: &str = "(maxRepositories: 100) {
-            repository { id nameWithOwner isPrivate primaryLanguage { name } }
+            repository { id nameWithOwner isPrivate visibility primaryLanguage { name } }
             contributions { totalCount }
           }";
         let data: Data = self.query(
@@ -423,6 +513,17 @@ impl Client {
             }),
         )?;
 
+        let groups = &data.user.contributions_collection;
+        if ![
+            "pullRequestContributionsByRepository",
+            "issueContributionsByRepository",
+            "pullRequestReviewContributionsByRepository",
+        ]
+        .iter()
+        .all(|k| groups.contains_key(*k))
+        {
+            bail!("Incomplete contribution breakdown");
+        }
         let mut totals: HashMap<String, Contributed> = repos
             .iter()
             .map(|r| {
@@ -435,9 +536,11 @@ impl Client {
             })
             .collect();
         for entry in data.user.contributions_collection.into_values().flatten() {
-            let node = entry.repository;
+            let mut node = entry.repository;
+            node.is_private |= node.visibility != "PUBLIC";
             totals
                 .entry(node.id)
+                .and_modify(|r| r.private |= node.is_private)
                 .or_insert(Contributed {
                     name: node.name_with_owner,
                     private: node.is_private,
@@ -445,11 +548,14 @@ impl Client {
                 })
                 .count += entry.contributions.total;
         }
+        for repo in repos {
+            repo.private |= totals[&repo.id].private;
+        }
         Ok(totals.into_values().collect())
     }
 
     /// Commit search stops at 1000 results, so page through each repository's history.
-    fn fetch_logs(&self, author: &str, year: i32, repos: &mut [Repo]) -> Result<()> {
+    fn fetch_logs(&self, author: &str, year: i32, repos: &mut [Repo], strict: bool) -> Result<()> {
         let mut pending: Vec<(usize, Option<String>)> =
             (0..repos.len()).map(|i| (i, None)).collect();
         let mut fetched = 0;
@@ -483,17 +589,20 @@ impl Client {
             )?;
             // One unreadable repository (SSO, deleted) should not sink the rest.
             if let Some(message) = error_message(&body) {
-                if !body["data"].is_object() {
+                if strict || !body["data"].is_object() {
                     bail!("GitHub query failed: {message}");
                 }
                 eprintln!("warning: some commit history is unavailable: {message}");
             }
 
-            for (index, _) in batch {
+            for (index, cursor) in batch {
                 let history =
                     body["data"][format!("r{index}")]["defaultBranchRef"]["target"]["history"]
                         .take();
                 if history.is_null() {
+                    if strict {
+                        bail!("Incomplete commit history. Check repository access and retry.");
+                    }
                     continue;
                 }
                 let history: History = serde_json::from_value(history)?;
@@ -505,6 +614,11 @@ impl Client {
                         headline: Some(c.message_headline),
                     }));
                 if history.page_info.has_next_page {
+                    if history.page_info.end_cursor.is_none()
+                        || history.page_info.end_cursor == cursor
+                    {
+                        bail!("Incomplete commit pagination. Retry generation.");
+                    }
                     pending.push((index, history.page_info.end_cursor));
                 }
             }
@@ -527,12 +641,91 @@ fn error_message(body: &Value) -> Option<String> {
         .iter()
         .filter_map(|e| e["message"].as_str())
         .collect();
-    Some(messages.join("; "))
+    if messages
+        .iter()
+        .any(|m| m.to_lowercase().contains("rate limit"))
+    {
+        Some("rate limited, wait for reset and retry (use --update for archives)".into())
+    } else if errors.is_empty() {
+        None
+    } else {
+        Some("incomplete response, check account and repository permissions".into())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mock_github_archive_fetch_and_partial_errors() -> Result<()> {
+        let mut client = Client::new("test-only-secret".into());
+        client.mock = Some(|query| {
+            let page = json!({"hasNextPage":false,"endCursor":null});
+            let data = if query.contains("viewer") {
+                json!({"viewer":{"id":"1","login":"tester","createdAt":"2023-07-21T00:00:00Z"}})
+            } else if query.contains("ownerAffiliations") {
+                json!({"user":{"repositories":{"pageInfo":page,"nodes":[{"id":"public","nameWithOwner":"tester/project","stargazerCount":2,"forkCount":0,"releases":{"totalCount":0}}]}}})
+            } else if query.contains("stargazers") {
+                json!({"j0":{"page":{"pageInfo":page,"items":[{"at":"2024-02-01T00:00:00Z"},{"at":"2023-12-01T00:00:00Z"}]}}})
+            } else if query.contains("contributionCalendar") {
+                json!({"user":{"id":"1","login":"tester","contributionsCollection":{
+                    "totalIssueContributions":0,"totalPullRequestContributions":0,"totalPullRequestReviewContributions":0,
+                    "contributionCalendar":{"totalContributions":0,"weeks":[{"contributionDays":[{"date":"2024-01-01","contributionCount":0}]}]}
+                }},"merged":{"issueCount":0}})
+            } else if query.contains("m1:") {
+                let months:BTreeMap<_,_>=(1..=12).map(|m|(format!("m{m}"),json!({"totalRepositoriesWithContributedCommits":0,"commitContributionsByRepository":[]}))).collect();
+                json!({"user":months})
+            } else if query.contains("issueContributionsByRepository") {
+                json!({"user":{"contributionsCollection":{"issueContributionsByRepository":[],"pullRequestContributionsByRepository":[],"pullRequestReviewContributionsByRepository":[]}}})
+            } else {
+                assert!(query.contains("search"));
+                json!({"search":{"issueCount":0,"pageInfo":page,"nodes":[]}})
+            };
+            json!({"data":data})
+        });
+        let account = client.account(None, false)?;
+        assert_eq!(account.joined.to_string(), "2023-07-21");
+        assert!(!serde_json::to_string(&account)?.contains("test-only-secret"));
+        let mut reach = reach::history(&client, &account.login, &[2023, 2024])?;
+        assert_eq!(reach[&2023].repos[0].stars, 1);
+        let activity = client.fetch(&account, 2024, reach.remove(&2024).unwrap(), true)?;
+        assert_eq!(activity.reach.repos[0].stars, 1);
+        assert_eq!(activity.days.len(), 1);
+        client.mock = Some(
+            |_| json!({"data":{"r0":null},"errors":[{"message":"private-project rate limit"}]}),
+        );
+        let mut repos = crate::stats::tests::activity().repos;
+        let error = client
+            .fetch_logs("1", 2024, &mut repos, true)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("rate limited") && !error.contains("private-project"));
+        Ok(())
+    }
+
+    #[test]
+    fn monthly_repositories_merge_by_id_and_keep_strictest_visibility() -> Result<()> {
+        let mut client = Client::new("test".into());
+        client.mock = Some(|_| {
+            let months:BTreeMap<_,_>=(1..=12).map(|month|{
+                let visibility=if month==2{"INTERNAL"}else{"PUBLIC"};
+                (format!("m{month}"),json!({
+                    "totalRepositoriesWithContributedCommits":1,
+                    "commitContributionsByRepository":[{
+                        "repository":{"id":"same","nameWithOwner":format!("org/name-{month}"),"isPrivate":false,"visibility":visibility,"primaryLanguage":null},
+                        "contributions":{"totalCount":month}
+                    }]
+                }))
+            }).collect();
+            json!({"data":{"user":months}})
+        });
+        let repos = client.fetch_repos("tester", 2024, true)?;
+        assert_eq!(repos.len(), 1);
+        assert_eq!(repos[0].commits, 78);
+        assert!(repos[0].private);
+        Ok(())
+    }
 
     #[test]
     fn only_profile_scopes_reveal_private_contributions() {

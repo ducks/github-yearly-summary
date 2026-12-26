@@ -11,7 +11,7 @@ use crate::github::{Client, PageInfo};
 
 const BATCH: usize = 8;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Reach {
     pub repos: Vec<RepoReach>,
     pub total_stars: u32,
@@ -22,7 +22,7 @@ pub struct Reach {
     pub projects: Vec<Project>,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct RepoReach {
     pub name: String,
     pub stars: u32,
@@ -157,12 +157,17 @@ fn wants_more(page: &Page, year: i32) -> bool {
             .any(|i| i.at.is_some_and(|d| d.year() < year))
 }
 
-pub fn fetch(client: &Client, login: &str, year: i32) -> Result<Reach> {
+pub fn history(client: &Client, login: &str, years: &[i32]) -> Result<HashMap<i32, Reach>> {
+    let first = *years
+        .iter()
+        .min()
+        .ok_or_else(|| anyhow::anyhow!("no years"))?;
     let mut reach = Reach::default();
     let mut pending = Vec::new();
     let mut stars_hidden = false;
     list_repos(client, login, &mut reach, &mut pending)?;
 
+    let mut results: HashMap<_, _> = years.iter().map(|&year| (year, reach.clone())).collect();
     while !pending.is_empty() {
         let batch = pending.split_off(pending.len().saturating_sub(BATCH));
         let mut query = String::from("{");
@@ -182,23 +187,28 @@ pub fn fetch(client: &Client, login: &str, year: i32) -> Result<Reach> {
         let mut data: HashMap<String, Option<Node>> = client.query(&query, json!({}))?;
         for (slot, job) in batch.into_iter().enumerate() {
             let Some(Node { page }) = data.remove(&format!("j{slot}")).flatten() else {
-                continue;
+                anyhow::bail!("Incomplete repository response, retry generation");
             };
             // GitHub answers with an empty list, not an error, for repositories the
             // token has no access to. A job only exists if there are stars to list.
             if matches!(job.kind, Kind::Stars) && job.page == 1 && page.items.is_empty() {
                 stars_hidden = true;
             }
-            let in_year = |i: &&Item| i.at.is_some_and(|d| d.year() == year);
-            for item in page.items.iter().filter(in_year) {
-                reach.repos[job.repo].count(job.kind, item, login);
+            for item in &page.items {
+                if let Some(reach) = item.at.and_then(|d| results.get_mut(&d.year())) {
+                    reach.repos[job.repo].count(job.kind, item, login);
+                }
             }
-            if wants_more(&page, year) {
+            if wants_more(&page, first) {
                 if job.page >= job.kind.max_pages() {
-                    match job.kind {
-                        Kind::Stars => reach.stars_capped = true,
-                        Kind::Forks => reach.forks_capped = true,
-                        Kind::Releases => {}
+                    for (&year, reach) in &mut results {
+                        if wants_more(&page, year) {
+                            match job.kind {
+                                Kind::Stars => reach.stars_capped = true,
+                                Kind::Forks => reach.forks_capped = true,
+                                Kind::Releases => {}
+                            }
+                        }
                     }
                     continue;
                 }
@@ -215,13 +225,12 @@ pub fn fetch(client: &Client, login: &str, year: i32) -> Result<Reach> {
         eprintln!(
             "warning: GitHub hides who starred {login}'s repositories, so new stars are left out"
         );
-        for repo in &mut reach.repos {
+        for repo in results.values_mut().flat_map(|r| &mut r.repos) {
             repo.stars = 0;
         }
     }
 
-    fetch_projects(client, login, year, &mut reach)?;
-    Ok(reach)
+    Ok(results)
 }
 
 struct Job {
@@ -309,7 +318,7 @@ fn list_repos(
 }
 
 /// Always public-only: naming a private project here would leak it.
-fn fetch_projects(client: &Client, login: &str, year: i32, reach: &mut Reach) -> Result<()> {
+pub fn fetch_projects(client: &Client, login: &str, year: i32, reach: &mut Reach) -> Result<()> {
     #[derive(Deserialize)]
     struct Data {
         search: Search,

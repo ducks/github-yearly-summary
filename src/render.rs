@@ -2,7 +2,7 @@ use anyhow::Result;
 
 use crate::stats::Summary;
 
-const TEMPLATE: &str = include_str!("template.html");
+pub const TEMPLATE: &str = include_str!("template.html");
 
 pub fn html(summary: &Summary) -> Result<String> {
     // `<` only occurs inside JSON strings, so escaping it keeps `</script>` inert.
