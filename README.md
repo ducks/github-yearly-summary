@@ -60,7 +60,7 @@ Private work counts toward totals, hours and languages, but names show as
 
 ## What the numbers mean
 
-- Contributions, commits per repository and streaks are GitHub's own counts.
+- Contributions and streaks are GitHub's own counts.
 - The top 10 adds commits, pull requests, issues and reviews per repository,
   whoever owns it.
 - Hours and weekdays come from commits on default branches, in the timezone

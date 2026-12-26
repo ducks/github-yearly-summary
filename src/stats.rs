@@ -34,7 +34,6 @@ pub struct Summary {
     pub weekdays: [u32; 7],
     pub logged_commits: usize,
     pub merge_commits: usize,
-    pub repos: Vec<(String, u32)>,
     /// By commits, pull requests, issues and reviews together.
     pub contributed: Vec<(String, u32)>,
     pub languages: Vec<(String, u32)>,
@@ -127,10 +126,6 @@ pub fn summarize(activity: &Activity, year: i32, today: NaiveDate) -> Summary {
         weekdays,
         logged_commits: activity.repos.iter().map(|r| r.log.len()).sum(),
         merge_commits,
-        repos: top(
-            activity.repos.iter().map(|r| (r.name.clone(), r.commits)),
-            TOP,
-        ),
         contributed: top(
             activity
                 .contributed
@@ -390,7 +385,6 @@ pub mod tests {
         assert!(!json.contains("hush") && !json.contains("codename"));
         assert_eq!(s.commits, 4);
         assert_eq!(s.logged_commits, 4);
-        assert!(s.repos.contains(&("a private repo".into(), 1)));
         assert_eq!(s.contributed[0], ("a private repo".into(), 8));
     }
 

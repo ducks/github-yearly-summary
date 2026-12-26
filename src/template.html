@@ -97,13 +97,12 @@ add(D.streak, '', () => `<h1>${num(D.streak.length)}</h1><h2>${D.streak.length =
   <p>${D.streak.length > 1 ? `${day(D.streak.start)} to ${day(D.streak.end)}. ` : ''}Active on ${num(D.active_days)} of ${count(D.days.length, 'day')}.</p>${heat()}`);
 add(D.logged_commits, 'bright', () => `<h2>${esc(D.persona)}. Commits peak at ${hour(peak(D.hours))}.</h2>${cols(D.hours, i => i % 6 ? '' : hour(i), hour)}
   <p>${WEEKDAYS[peak(D.weekdays)]} is the busiest day of the week. Local time, from ${count(D.logged_commits, 'commit')} on default branches.</p>`);
-add(D.repos.length, 'pale', () => `<h2>${esc(short(D.repos[0][0]))} got the most attention</h2>${rows(D.repos.map(([r, n]) => [short(r), n]))}<p>Commits per repository.</p>`);
+add(D.contributed.length, 'pale', () => `<h2>${D.contributed.length > 1 ? `Top ${D.contributed.length} repositories` : 'One repository got it all'}</h2>${rows(D.contributed.map(([r, n]) => [short(r), n]), true)}
+  <p>Commits, pull requests, issues and reviews added up.</p>`);
 add(D.languages.length, '', () => `<h2>Mostly ${esc(D.languages[0][0])}</h2>${rows(D.languages)}<p>Commits, by each repository's main language.</p>`);
 add(D.pull_requests + D.issues + D.reviews, 'bright', () => `<h2>Beyond the commits</h2><div class="nums">${[
   [D.pull_requests, 'pull requests opened'], [D.merged_pull_requests, 'pull requests merged'], [D.issues, 'issues opened'], [D.reviews, 'pull requests reviewed'],
 ].map(([n, l]) => `<div><b>${num(n)}</b><span>${l}</span></div>`).join('')}</div>`);
-add(D.contributed.length > 1, 'pale', () => `<h2>Top ${D.contributed.length} repositories</h2>${rows(D.contributed.map(([r, n]) => [short(r), n]), true)}
-  <p>Commits, pull requests, issues and reviews added up.</p>`);
 add(D.stars + D.forks + D.downloads, '', () => {
   const stars = D.starred_repos[0], downloads = D.downloaded_repos[0];
   return `<h2>${D.stars ? `${num(D.stars)}${D.stars_capped ? '+' : ''} new ${D.stars === 1 ? 'star' : 'stars'}` : 'People put it to use'}</h2>
@@ -145,7 +144,7 @@ const drawCard = canvas => {
     D.streak && [count(D.streak.length, 'day'), 'longest streak'],
     [num(D.merged_pull_requests), 'pull requests merged'],
     D.languages.length && [D.languages[0][0], 'top language'],
-    D.repos.length && [short(D.repos[0][0]), 'top repository'],
+    D.contributed.length && [short(D.contributed[0][0]), 'top repository'],
     D.persona && [D.persona, 'commit hours'],
     D.stars ? [num(D.stars) + (D.stars_capped ? '+' : ''), 'new stars'] : D.busiest && [day(D.busiest[0]), 'biggest day'],
   ].filter(Boolean);
