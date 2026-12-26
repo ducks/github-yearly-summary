@@ -1,0 +1,8 @@
+/* Appended to the index after the built-in theme. */
+:root {
+  --content-width: 1120px;
+  --radius: 3px;
+  --accent: light-dark(#245b88, #97caf4);
+  --background: light-dark(#f8f8f4, #101719);
+}
+h1, h2 { font-family: system-ui, sans-serif; }

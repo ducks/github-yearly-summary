@@ -1,3 +1,4 @@
+mod archive;
 mod github;
 mod reach;
 mod render;
@@ -11,7 +12,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use chrono::{Datelike, Local};
 use clap::Parser;
 
-/// Turn a year of GitHub activity into a self-contained HTML story.
+/// Generate a self-contained GitHub story or a multi-year archive.
 #[derive(Parser)]
 #[command(version)]
 struct Args {
@@ -23,9 +24,41 @@ struct Args {
     #[arg(short, long, value_parser = clap::value_parser!(i32).range(2008..=9999))]
     year: Option<i32>,
 
-    /// Output file (default: github-<login>-<year>.html)
+    /// Output file (github-<login>-<year>.html) or archive directory (github/)
     #[arg(short, long)]
     output: Option<PathBuf>,
+
+    /// Archive from account creation through this calendar year
+    #[arg(long,conflicts_with_all=["year","from","to","index_only"])]
+    all: bool,
+    /// First archive year, inclusive
+    #[arg(long,requires="to",conflicts_with_all=["year","index_only"],value_parser=clap::value_parser!(i32).range(2008..=9999))]
+    from: Option<i32>,
+    /// Last archive year, inclusive
+    #[arg(long,requires="from",conflicts_with_all=["year","index_only"],value_parser=clap::value_parser!(i32).range(2008..=9999))]
+    to: Option<i32>,
+    /// Reuse completed years and fetch missing and current years (archive default)
+    #[arg(long,conflicts_with_all=["refresh","index_only"])]
+    update: bool,
+    /// Fetch every requested archive year again
+    #[arg(long, conflicts_with = "index_only")]
+    refresh: bool,
+    /// Rebuild from archive reports without credentials or network
+    #[arg(long, conflicts_with = "year")]
+    index_only: bool,
+    /// Optional archive TOML file
+    #[arg(long)]
+    config: Option<PathBuf>,
+    /// Inline a local archive stylesheet, overriding configuration
+    #[arg(long)]
+    stylesheet: Option<PathBuf>,
+
+    /// Generate a plain HTML archive index without scripts or styles
+    #[arg(long,conflicts_with_all=["year","stylesheet","json"])]
+    raw: bool,
+    /// Print sanitized statistics to stdout instead of writing HTML
+    #[arg(long,conflicts_with_all=["config","stylesheet"])]
+    json: bool,
 
     /// Show private repository names and use their commit messages
     #[arg(long)]
@@ -91,6 +124,31 @@ fn open_in_browser(path: &Path) {
 fn main() -> Result<()> {
     let args = Args::parse();
     let today = Local::now().date_naive();
+    let output = if args.all || args.index_only || args.from.is_some() {
+        archive::run(&args, today)?
+    } else {
+        if args.raw
+            || args.update
+            || args.refresh
+            || args.config.is_some()
+            || args.stylesheet.is_some()
+        {
+            bail!("archive options require --all, --from and --to, or --index-only");
+        }
+        standalone(&args, today)?
+    };
+    let Some(output) = output else { return Ok(()) };
+    println!("{}", output.display());
+    if !args.no_open && std::io::stdout().is_terminal() {
+        open_in_browser(&output);
+    }
+    Ok(())
+}
+
+fn standalone(args: &Args, today: chrono::NaiveDate) -> Result<Option<PathBuf>> {
+    if args.json && args.output.is_some() {
+        bail!("standalone --json writes stdout. Redirect it with > year.json instead of -o");
+    }
     let year = args.year.unwrap_or(if today.month() == 12 {
         today.year()
     } else {
@@ -101,20 +159,33 @@ fn main() -> Result<()> {
     }
 
     let client = github::Client::new(token()?);
-    let mut activity = client.fetch(args.user.as_deref(), year)?;
+    let account = client.account(args.user.as_deref(), args.show_private)?;
+    let reach = reach::history(&client, &account.login, &[year])?
+        .remove(&year)
+        .unwrap();
+    let mut activity = client.fetch(&account, year, reach, false)?;
     if !args.show_private {
         activity.redact_private();
     }
     let summary = stats::summarize(&activity, year, today);
 
+    if args.json {
+        print_json(&summary)?;
+        return Ok(None);
+    }
     let output = args
         .output
+        .clone()
         .unwrap_or_else(|| format!("github-{}-{year}.html", activity.login).into());
     std::fs::write(&output, render::html(&summary)?)
         .with_context(|| format!("writing {}", output.display()))?;
-    println!("{}", output.display());
-    if !args.no_open && std::io::stdout().is_terminal() {
-        open_in_browser(&output);
-    }
+    Ok(Some(output))
+}
+
+fn print_json(value: &impl serde::Serialize) -> Result<()> {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    serde_json::to_writer(&mut out, value)?;
+    writeln!(out)?;
     Ok(())
 }
