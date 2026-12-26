@@ -68,6 +68,11 @@ const count = (n, one, many = one + 's') => `${num(n)} ${n === 1 ? one : many}`;
 const utc = d => new Date(d + 'T00:00:00Z');
 const day = d => utc(d).toLocaleDateString('en-US', {month: 'long', day: 'numeric', timeZone: 'UTC'});
 const hour = h => `${h % 12 || 12} ${h < 12 ? 'am' : 'pm'}`;
+// "10-11 am", or "11 am-12 pm" when the hour crosses noon or midnight.
+const hourRange = h => {
+  const end = (h + 1) % 24, same = h < 12 === end < 12;
+  return `${same ? h % 12 || 12 : hour(h)}-${hour(end)}`;
+};
 const peak = a => a.indexOf(Math.max(...a));
 const short = name => name.startsWith(D.login + '/') ? name.slice(D.login.length + 1) : name;
 
@@ -145,7 +150,7 @@ const drawCard = canvas => {
     [num(D.merged_pull_requests), 'pull requests merged'],
     D.languages.length && [D.languages[0][0], 'top language'],
     D.contributed.length && [short(D.contributed[0][0]), 'top repository'],
-    D.persona && [D.persona, 'commit hours'],
+    D.logged_commits && [hourRange(peak(D.hours)), 'favorite time to commit'],
     D.stars ? [num(D.stars) + (D.stars_capped ? '+' : ''), 'new stars'] : D.busiest && [day(D.busiest[0]), 'biggest day'],
   ].filter(Boolean);
   facts.forEach(([value, label], i) => {
