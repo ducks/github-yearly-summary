@@ -5,6 +5,10 @@ edition = "2024"
 rust-version = "1.88"
 description = "Your year on GitHub as a self-contained, shareable HTML story"
 repository = "https://github.com/ducks/github-yearly-summary"
+license = "MIT"
+readme = "README.md"
+keywords = ["github", "wrapped", "summary", "statistics", "cli"]
+categories = ["command-line-utilities"]
 
 [dependencies]
 anyhow = "1"
