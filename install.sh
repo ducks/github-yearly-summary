@@ -21,16 +21,17 @@ main() {
 
   tmp=$(mktemp -d)
   trap 'rm -r "$tmp"' EXIT
-  curl -fsSL -o "$tmp/$asset" "$base/$asset"
-  curl -fsSL -o "$tmp/SHA256SUMS" "$base/SHA256SUMS"
+  curl -fsSL -o "$tmp/$asset" "$base/$asset" || not_ready
+  curl -fsSL -o "$tmp/SHA256SUMS" "$base/SHA256SUMS" || not_ready
 
   want=$(awk -v asset="$asset" '$2 == asset { print $1 }' "$tmp/SHA256SUMS")
+  [ -n "$want" ] || not_ready
   if command -v sha256sum >/dev/null; then
     got=$(sha256sum "$tmp/$asset")
   else
     got=$(shasum -a 256 "$tmp/$asset")
   fi
-  if [ -z "$want" ] || [ "${got%% *}" != "$want" ]; then
+  if [ "${got%% *}" != "$want" ]; then
     fail "checksum mismatch for $asset"
   fi
 
@@ -42,6 +43,14 @@ main() {
     *":$bin_dir:"*) echo "Run: $name" ;;
     *) echo "Run: $bin_dir/$name" ;;
   esac
+}
+
+# macOS binaries are added to a release after the others.
+not_ready() {
+  if [ "$os" = macos ]; then
+    fail "the macOS build of the latest release may not be up yet. Try again later, or with Rust: cargo install $name"
+  fi
+  fail "could not download $asset"
 }
 
 fail() {
